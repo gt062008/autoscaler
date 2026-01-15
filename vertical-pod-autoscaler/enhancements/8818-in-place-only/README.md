@@ -8,6 +8,7 @@
 - [Proposal](#proposal)
 - [Design Details](#design-details)
   - [Infeasible Attempt Tracking](#infeasible-attempt-tracking)
+    - [Cleanup of Stale Entries](#cleanup-of-stale-entries)
     - [Limitations of In-Memory Storage](#limitations-of-in-memory-storage)
   - [Version-Agnostic Infeasibility Detection](#version-agnostic-infeasibility-detection)
     - [Detection Path 1: Resize Status (Pre-admission-check versions)](#detection-path-1-resize-status-pre-admission-check-versions)
@@ -103,13 +104,43 @@ To handle both cases uniformly, VPA maintains a map of infeasible attempts:
 type updater struct {
     // ... existing fields ...
 
-    // infeasibleAttempts maps pod key (namespace/name) to the last resource values
+    // infeasibleAttempts maps pod UID to the last resource values
     // that were determined to be infeasible. This prevents retrying the same
     // infeasible values repeatedly.
-    infeasibleAttempts           map[string]*vpa_types.RecommendedPodResources
+    infeasibleAttempts           map[types.UID]*vpa_types.RecommendedPodResources
     infeasibleMu                 sync.RWMutex
 }
 ```
+
+Using the pod UID as the key ensures that entries are uniquely identified even if pods with the same name are recreated.
+
+#### Cleanup of Stale Entries
+
+At the beginning of each updater cycle, VPA cleans up entries from the `infeasibleAttempts` map for pods that no longer exist. This prevents memory leaks from accumulating stale entries:
+
+```golang
+// CleanupInfeasibleAttempts removes entries from infeasibleAttempts for pods that no longer exist.
+// This should be called at the beginning of each updater cycle with the list of all live pods.
+func (u *updater) CleanupInfeasibleAttempts(livePods []*apiv1.Pod) {
+    u.infeasibleMu.Lock()
+    defer u.infeasibleMu.Unlock()
+
+    // Build a set of existing pod UIDs
+    seenPods := sets.New[types.UID]()
+    for _, pod := range livePods {
+        seenPods.Insert(pod.UID)
+    }
+
+    // Remove entries for pods that no longer exist
+    for podUID := range u.infeasibleAttempts {
+        if !seenPods.Has(podUID) {
+            delete(u.infeasibleAttempts, podUID)
+            klog.V(4).InfoS("Cleaned up infeasible attempt for non-existent pod", "podUID", podUID)
+        }
+    }
+}
+```
+
 
 #### Limitations of In-Memory Storage
 
@@ -119,6 +150,7 @@ The `infeasibleAttempts` map is stored in-memory within the updater component. T
   1. The new updater instance will not know which resize attempts were previously determined to be infeasible
   2. The updater may retry a previously-infeasible resize attempt once before re-learning it is infeasible
   3. This results in at most one wasted update cycle per pod after an updater restart
+
 
 ### Version-Agnostic Infeasibility Detection
 
