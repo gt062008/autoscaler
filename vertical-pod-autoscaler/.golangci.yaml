@@ -19,6 +19,9 @@ linters:
         - name: comment-spacings
         - name: enforce-switch-style
         - name: unexported-naming
+        - name: empty-lines
+        - name: use-errors-new
+        - name: early-return
 
         # Below lists the rules disabled
         - name: argument-limit
@@ -30,6 +33,14 @@ linters:
         - name: flag-parameter
           disabled: true
         - name: max-public-structs
+          disabled: true
+        - name: package-comments
+          disabled: true
+        - name: redundant-import-alias
+          disabled: true
+        - name: struct-tag
+          disabled: true
+        - name: unexported-return
           disabled: true
 formatters:
   enable:
